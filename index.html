@@ -456,8 +456,29 @@ function fmtTime(t){
 }
 function weekStart(iso){
   const d = new Date(iso+'T00:00:00');
-  d.setDate(d.getDate() - d.getDay());   /* الأسبوع يبدأ الأحد */
+  d.setDate(d.getDate() - ((d.getDay()+1) % 7));   /* الأسبوع يبدأ السبت */
   return isoOf(d);
+}
+/* حالة آمنة: لو الحالة غلط (من ملف مستورد مثلًا) ما يقعش العرض */
+const st = k => STATUS[k] || STATUS.pending;
+/* رقم واتساب بالصيغة الدولية: 01012345678 -> 201012345678 */
+function waNum(p){
+  let n = String(p||'').replace(/\D/g,'');
+  if(n.startsWith('00')) n = n.slice(2);
+  if(n.startsWith('0')) n = '20' + n.slice(1);
+  return n;
+}
+/* تعارض المواعيد: بيحسب مدة الخدمة (بالدقايق) ويدوّر على تداخل في نفس اليوم */
+function toMin(t){ const x = String(t||'0:0').split(':').map(Number); return (x[0]||0)*60 + (x[1]||0); }
+function findConflict(date, time, svcId, ignoreId){
+  const sv = S.services.find(s => s.id === svcId);
+  const s1 = toMin(time), e1 = s1 + ((sv && sv.mins) || 30);
+  return S.appts.find(a => {
+    if(a.id === ignoreId || a.date !== date || a.status === 'cancelled') return false;
+    const as = S.services.find(s => s.id === a.serviceId);
+    const s2 = toMin(a.time), e2 = s2 + ((as && as.mins) || 30);
+    return s1 < e2 && s2 < e1;
+  });
 }
 
 /* ================= البيانات ================= */
@@ -707,7 +728,7 @@ VIEWS.overview = function(){
             <td><b>${fmtTime(a.time)}</b><div class="muted">${a.date===t?'النهاردة':fmtDate(a.date)}</div></td>
             <td><div class="name">${esc(a.name)}</div><div class="muted">${esc(a.phone||'')}</div></td>
             <td>${esc(a.service)}</td>
-            <td><span class="badge ${STATUS[a.status].c}"><i></i>${STATUS[a.status].t}</span></td>
+            <td><span class="badge ${st(a.status).c}"><i></i>${st(a.status).t}</span></td>
             <td><button class="btn btn-ghost btn-sm" data-act="editAppt" data-id="${a.id}">تفاصيل</button></td>
           </tr>`).join('')}</tbody></table>`
         : '<div class="empty"><b>مفيش مواعيد جاية</b>أضف موعد جديد وابدأ.</div>'}
@@ -736,10 +757,11 @@ VIEWS.appts = function(){
           <td><div class="name">${esc(a.name)}</div><div class="muted">${esc(a.phone||'')}</div></td>
           <td>${esc(a.service)}</td>
           <td>${money(a.price)} ${SETTINGS.currency}</td>
-          <td><span class="badge ${STATUS[a.status].c}"><i></i>${STATUS[a.status].t}</span></td>
+          <td><span class="badge ${st(a.status).c}"><i></i>${st(a.status).t}</span></td>
           <td><div class="tbl-actions">
             <button class="btn btn-ghost btn-sm" data-act="editAppt" data-id="${a.id}">تعديل</button>
             ${a.status!=='done' && a.status!=='cancelled' ? `<button class="btn btn-ghost btn-sm" data-act="setStatus" data-id="${a.id}" data-s="done">تم</button>` : ''}
+            ${a.phone && a.status!=='done' && a.status!=='cancelled' ? `<a class="btn btn-wa btn-sm" target="_blank" rel="noopener" href="https://wa.me/${esc(waNum(a.phone))}?text=${encodeURIComponent('أهلًا '+a.name+'، تذكير بميعادك في '+SETTINGS.clinicName+' '+fmtDate(a.date)+' الساعة '+fmtTime(a.time)+' ('+a.service+'). لو محتاج تغيّر الميعاد كلمنا.')}">تذكير</a>` : ''}
             ${a.status!=='cancelled' ? `<button class="btn btn-danger btn-sm" data-act="setStatus" data-id="${a.id}" data-s="cancelled">إلغاء</button>` : ''}
           </div></td>
         </tr>`).join('')}</tbody></table></div>`
@@ -802,7 +824,7 @@ VIEWS.patients = function(){
         <thead><tr><th>الاسم</th><th>التليفون</th><th>عدد الزيارات</th><th>آخر زيارة</th><th></th></tr></thead>
         <tbody>${list.map(r => `
           <tr>
-            <td><div class="name">${esc(r.p.name)}</div><div class="muted">${esc(r.p.age||'')} سنة · ${esc(r.p.gender||'')}</div></td>
+            <td><div class="name">${esc(r.p.name)}</div><div class="muted">${r.p.age ? esc(r.p.age)+' سنة' : ''}${r.p.age && r.p.gender ? ' · ' : ''}${esc(r.p.gender||'')}</div></td>
             <td dir="ltr" style="text-align:right">${esc(r.p.phone||'—')}</td>
             <td>${r.n}</td>
             <td class="muted">${r.last ? fmtDate(r.last) : 'أول زيارة'}</td>
@@ -866,7 +888,7 @@ VIEWS.msgs = function(){
         <p>${esc(m.text)}</p>
         <div class="tbl-actions">
           <a class="btn btn-wa btn-sm" target="_blank" rel="noopener"
-             href="https://wa.me/${esc(m.phone)}?text=${encodeURIComponent('أهلًا '+m.name+'، معاك عيادة '+SETTINGS.clinicName+'. تحت أمرك في أي وقت.')}">رد على واتساب</a>
+             href="https://wa.me/${esc(waNum(m.phone))}?text=${encodeURIComponent('أهلًا '+m.name+'، معاك عيادة '+SETTINGS.clinicName+'. تحت أمرك في أي وقت.')}">رد على واتساب</a>
           <button class="btn btn-ghost btn-sm" data-act="toggleMsg" data-id="${m.id}">${m.handled?'رجّعها كمحتاجة رد':'علّمها تم الرد'}</button>
         </div>
       </div>
@@ -953,7 +975,7 @@ function patientModal(id){
       <thead><tr><th>التاريخ</th><th>الخدمة</th><th>الحالة</th><th>السعر</th></tr></thead>
       <tbody>${vis.slice(0,6).map(a => `<tr>
         <td>${fmtDate(a.date)}</td><td>${esc(a.service)}</td>
-        <td><span class="badge ${STATUS[a.status].c}"><i></i>${STATUS[a.status].t}</span></td>
+        <td><span class="badge ${st(a.status).c}"><i></i>${st(a.status).t}</span></td>
         <td>${money(a.price)}</td></tr>`).join('')}</tbody></table></div>`
       : '<p class="muted" style="font-size:12.5px">مفيش مواعيد.</p>'}`);
 }
@@ -1087,7 +1109,13 @@ document.addEventListener('submit', function(e){
     const date  = $('#fDate').value, time = $('#fTime').value;
     if(!name || !date || !time){ toast('كمّل بيانات الموعد'); return; }
 
-    let pat = S.patients.find(p => p.name.trim() === name);
+    if($('#fStatus').value !== 'cancelled'){
+      const c = findConflict(date, time, svc.id, $('#fId').value);
+      if(c && !confirm('فيه موعد متعارض: ' + c.name + ' الساعة ' + fmtTime(c.time) + ' (' + c.service + '). تحجز برضه؟')) return;
+    }
+
+    /* نفس الاسم + (نفس التليفون أو تليفون فاضي) = نفس المريض، غير كده مريض جديد */
+    let pat = S.patients.find(p => p.name.trim() === name && (!phone || !p.phone || p.phone === phone));
     if(!pat){
       pat = {id:'p'+uid(), name, phone, age:'', gender:'', createdAt:today(), notes:[]};
       S.patients.push(pat);
@@ -1140,9 +1168,9 @@ document.addEventListener('submit', function(e){
     const id = $('#sId').value;
     if(id){
       const s = S.services.find(x => x.id === id);
-      const old = s.name;
       Object.assign(s, {name, price, mins});
-      S.appts.forEach(a => { if(a.serviceId === id){ a.service = name; a.price = price; } });
+      /* السعر الجديد على المواعيد الجاية بس، الزيارات اللي تمّت بتفضل بسعرها القديم عشان الإيراد ما يتغيرش */
+      S.appts.forEach(a => { if(a.serviceId === id){ a.service = name; if(a.status !== 'done' && a.status !== 'cancelled') a.price = price; } });
     } else {
       S.services.push({id:'s'+uid(), name, price, mins});
     }
