@@ -791,7 +791,7 @@ function bookingToAppt(id){
   const sv = S.services.find(s => s.name === b.service) || S.services[0] || {id:'', name:b.service||'', price:0};
   const m = String(b.time_slot||'').match(/(\d{1,2})/);
   const hh = m ? pad2(Math.min(+m[1], 21)) : '10';
-  apptForm({id:'', name:b.name||'', phone:b.phone||'', serviceId:sv.id, service:sv.name, price:sv.price,
+  apptForm({id:'', name:b.name||'', phone:b.phone||'', specialty:b.specialty||'', doctor:b.doctor||'', serviceId:sv.id, service:sv.name, price:sv.price,
             date: b.pref_date || today(), time: hh + ':00', status:'pending', notes: b.note || ''});
 }
 
@@ -814,6 +814,7 @@ function bookingsPanel(){
         '<span class="time">' + esc(bookingWhen(b)) + '</span>' +
         '<span class="badge ' + (seen ? 'b-done' : 'b-pending') + '"><i></i>' + (seen ? 'اتشاف' : 'جديد') + '</span></div>' +
       '<p>' + esc(b.service||'') + (b.note ? ' — ' + esc(b.note) : '') + '</p>' +
+      ((b.specialty||b.doctor) ? '<div class="muted" style="font-size:12px;margin-top:-2px">' + [b.specialty, b.doctor].filter(Boolean).map(esc).join(' · ') + '</div>' : '') +
       '<div class="tbl-actions">' + wa +
         (seen ? '' : '<button class="btn btn-ghost btn-sm" data-act="seenBooking" data-id="' + esc(String(b.id)) + '">علّمه اتشاف</button>') +
         '<button class="btn btn-ghost btn-sm" data-act="bookToAppt" data-id="' + esc(String(b.id)) + '">اعمله موعد</button>' +
@@ -833,7 +834,7 @@ VIEWS.appts = function(){
         <tr>
           <td><b>${fmtTime(a.time)}</b></td>
           <td><div class="name">${esc(a.name)}</div><div class="muted">${esc(a.phone||'')}</div></td>
-          <td>${esc(a.service)}</td>
+          <td>${esc(a.service)}${(a.specialty||a.doctor) ? `<div class="muted" style="font-size:11.5px">${[a.specialty, a.doctor].filter(Boolean).map(esc).join(' · ')}</div>` : ''}</td>
           <td>${money(a.price)} ${SETTINGS.currency}</td>
           <td><span class="badge ${st(a.status).c}"><i></i>${st(a.status).t}</span></td>
           <td><div class="tbl-actions">
@@ -977,7 +978,7 @@ VIEWS.msgs = function(){
 /* ================= مودال الموعد ================= */
 function apptForm(a){
   const isNew = !a;
-  a = a || {id:'', name:'', phone:'', serviceId:(S.services[0]||{}).id, service:'', price:0, date:apptDate, time:'10:00', status:'confirmed', notes:''};
+  a = a || {id:'', name:'', phone:'', specialty:'', doctor:'', serviceId:(S.services[0]||{}).id, service:'', price:0, date:apptDate, time:'10:00', status:'confirmed', notes:''};
   const svOpts = S.services.map(s => `<option value="${s.id}" ${s.id===a.serviceId?'selected':''}>${esc(s.name)} — ${money(s.price)} ${SETTINGS.currency}</option>`).join('');
   const stOpts = Object.entries(STATUS).map(([k,v]) => `<option value="${k}" ${k===a.status?'selected':''}>${v.t}</option>`).join('');
   openModal(isNew ? 'موعد جديد' : 'تعديل الموعد', `
@@ -994,6 +995,10 @@ function apptForm(a){
       <div class="row2">
         <div class="field"><label for="fService">الخدمة</label><select class="inp" id="fService">${svOpts}</select></div>
         <div class="field"><label for="fStatus">الحالة</label><select class="inp" id="fStatus">${stOpts}</select></div>
+      </div>
+      <div class="row2">
+        <div class="field"><label for="fSpecialty">التخصص</label><input class="inp" id="fSpecialty" value="${esc(a.specialty||'')}" placeholder="مثال: تقويم أسنان"></div>
+        <div class="field"><label for="fDoctor">الطبيب</label><input class="inp" id="fDoctor" value="${esc(a.doctor||'')}" placeholder="اسم الطبيب"></div>
       </div>
       <div class="row2">
         <div class="field"><label for="fDate">التاريخ</label><input class="inp" id="fDate" type="date" required value="${a.date}"></div>
@@ -1206,7 +1211,8 @@ document.addEventListener('submit', function(e){
     const id = $('#fId').value;
     const payload = {
       patientId: pat.id, name, phone: phone || pat.phone || '', serviceId: svc.id, service: svc.name,
-      price: svc.price, date, time, status: $('#fStatus').value, notes: $('#fNotes').value.trim()
+      price: svc.price, date, time, status: $('#fStatus').value, notes: $('#fNotes').value.trim(),
+      specialty: ($('#fSpecialty') ? $('#fSpecialty').value.trim() : ''), doctor: ($('#fDoctor') ? $('#fDoctor').value.trim() : '')
     };
     if(id){
       const a = S.appts.find(x => x.id === id);
