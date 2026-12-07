@@ -421,6 +421,9 @@ const SETTINGS = {
   currency   : 'ج.م'
 };
 
+/* ✏️ الربط بسوبابيز — نفس المشروع اللي صفحة المريض بتبعت عليه */
+const BACKEND = { url:'https://nrkczqkutlsycruvgemb.supabase.co', key:'sb_publishable_RTKZ2qKVAWl4jJNTGmDkjA_cy3aTpZi', table:'bookings' };
+
 const KEY     = 'nour_clinic_demo_v1';
 const SESSION = 'nour_clinic_session';
 const AR_DAYS   = ['الأحد','الاثنين','الثلاثاء','الأربعاء','الخميس','الجمعة','السبت'];
@@ -600,7 +603,7 @@ function counts(){
   return {
     appts: S.appts.filter(a => a.date === t && a.status !== 'cancelled').length,
     patients: S.patients.length,
-    msgs: S.msgs.filter(m => !m.handled).length
+    msgs: S.msgs.filter(m => !m.handled).length + BOOKINGS.filter(b => (b.status||'new') !== 'seen').length
   };
 }
 function paintShell(){
@@ -744,6 +747,81 @@ function apptCard(a){
   </div>`;
 }
 
+
+/* ================= حجوزات الموقع (سوبابيز) ================= */
+let BOOKINGS = [];
+let bkError  = '';
+
+async function fetchBookings(){
+  if(!BACKEND.url || !BACKEND.key){ bkError = 'الربط بسوبابيز مش متظبط'; return render(); }
+  bkError = '';
+  try{
+    const r = await fetch(BACKEND.url + '/rest/v1/' + BACKEND.table + '?select=*&order=created_at.desc&limit=60',
+      {headers:{apikey: BACKEND.key}});
+    if(!r.ok) throw new Error('HTTP ' + r.status);
+    const d = await r.json();
+    BOOKINGS = Array.isArray(d) ? d : [];
+  }catch(e){ bkError = 'مش قادر أجيب الحجوزات: ' + e.message; }
+  render();
+}
+
+async function markBookingSeen(id){
+  const b = BOOKINGS.find(x => String(x.id) === String(id));
+  try{
+    const r = await fetch(BACKEND.url + '/rest/v1/' + BACKEND.table + '?id=eq.' + encodeURIComponent(id), {
+      method:'PATCH',
+      headers:{'Content-Type':'application/json', apikey: BACKEND.key, Prefer:'return=minimal'},
+      body: JSON.stringify({status:'seen'})
+    });
+    if(!r.ok) throw new Error('HTTP ' + r.status);
+    if(b) b.status = 'seen';
+    toast('اتعلّم إنه اتشاف');
+    render();
+  }catch(e){ toast('مش قادر أحدّث الحالة'); }
+}
+
+function bookingWhen(b){
+  const day = b.pref_date ? fmtDate(b.pref_date) : (b.day_pref || '');
+  return (day ? day + ' · ' : '') + (b.time_slot || '');
+}
+
+function bookingToAppt(id){
+  const b = BOOKINGS.find(x => String(x.id) === String(id));
+  if(!b) return;
+  const sv = S.services.find(s => s.name === b.service) || S.services[0] || {id:'', name:b.service||'', price:0};
+  const m = String(b.time_slot||'').match(/(\d{1,2})/);
+  const hh = m ? pad2(Math.min(+m[1], 21)) : '10';
+  apptForm({id:'', name:b.name||'', phone:b.phone||'', serviceId:sv.id, service:sv.name, price:sv.price,
+            date: b.pref_date || today(), time: hh + ':00', status:'pending', notes: b.note || ''});
+}
+
+function bookingsPanel(){
+  const fresh = BOOKINGS.filter(b => (b.status||'new') !== 'seen');
+  const head = '<div class="card" style="margin-bottom:16px">' +
+    '<div class="card-h"><h2>حجوزات جاية من الموقع</h2><div class="spacer"></div>' +
+      '<span class="badge ' + (fresh.length ? 'b-pending' : 'b-done') + '"><i></i>' + fresh.length + ' محتاج متابعة</span>' +
+      '<button class="btn btn-ghost btn-sm" data-act="refreshBookings">تحديث</button></div>' +
+    '<div class="card-b">';
+  if(bkError) return head + '<div class="empty"><b>' + esc(bkError) + '</b>جرّب زرار تحديث.</div></div></div>';
+  if(!BOOKINGS.length) return head + '<div class="empty"><b>مفيش حجوزات لسه</b>أول ما حد يحجز من صفحة المريض هيظهر هنا.</div></div></div>';
+  const rows = BOOKINGS.map(function(b){
+    const seen = (b.status||'new') === 'seen';
+    const wa = b.phone ? '<a class="btn btn-wa btn-sm" target="_blank" rel="noopener" href="https://wa.me/' + esc(waNum(b.phone)) +
+      '?text=' + encodeURIComponent('أهلًا ' + (b.name||'') + '، معاك عيادة ' + SETTINGS.clinicName + '. بخصوص حجزك:') + '">واتساب</a>' : '';
+    return '<div class="msg ' + (seen ? 'handled' : '') + '" style="margin-bottom:10px">' +
+      '<div class="avatar">' + esc(String(b.name||'؟').charAt(0)) + '</div>' +
+      '<div class="body"><div class="head"><b>' + esc(b.name||'') + '</b>' +
+        '<span class="time">' + esc(bookingWhen(b)) + '</span>' +
+        '<span class="badge ' + (seen ? 'b-done' : 'b-pending') + '"><i></i>' + (seen ? 'اتشاف' : 'جديد') + '</span></div>' +
+      '<p>' + esc(b.service||'') + (b.note ? ' — ' + esc(b.note) : '') + '</p>' +
+      '<div class="tbl-actions">' + wa +
+        (seen ? '' : '<button class="btn btn-ghost btn-sm" data-act="seenBooking" data-id="' + esc(String(b.id)) + '">علّمه اتشاف</button>') +
+        '<button class="btn btn-ghost btn-sm" data-act="bookToAppt" data-id="' + esc(String(b.id)) + '">اعمله موعد</button>' +
+      '</div></div></div>';
+  }).join('');
+  return head + rows + '</div></div>';
+}
+
 VIEWS.appts = function(){
   const dayList = S.appts.filter(a => a.date === apptDate).sort(byTime);
   const ws = weekStart(apptDate);
@@ -773,7 +851,7 @@ VIEWS.appts = function(){
       ${S.appts.filter(a => a.date===d).sort(byTime).map(apptCard).join('') || '<span class="muted" style="font-size:11.5px">مفيش</span>'}
     </div>`).join('')}</div>`;
 
-  return `
+  return bookingsPanel() + `
   <div class="toolbar">
     <div class="seg">
       <button class="${apptMode==='day'?'on':''}" data-act="mode" data-m="day">يوم</button>
@@ -870,7 +948,7 @@ VIEWS.services = function(){
 VIEWS.msgs = function(){
   const list = S.msgs.filter(m => msgFilter==='all' ? true : msgFilter==='open' ? !m.handled : m.handled)
                      .slice().sort((a,b) => (b.date+b.at).localeCompare(a.date+a.at));
-  return `
+  return bookingsPanel() + `
   <div class="chips">
     <button class="chip ${msgFilter==='all'?'on':''}" data-act="msgFilter" data-f="all">الكل (${S.msgs.length})</button>
     <button class="chip ${msgFilter==='open'?'on':''}" data-act="msgFilter" data-f="open">محتاجة رد (${S.msgs.filter(m=>!m.handled).length})</button>
@@ -1049,6 +1127,9 @@ document.addEventListener('click', function(e){
   const act = el.dataset.act, id = el.dataset.id;
 
   if(act === 'go') return go(el.dataset.v);
+  if(act === 'refreshBookings') return fetchBookings();
+  if(act === 'seenBooking')     return markBookingSeen(id);
+  if(act === 'bookToAppt')      return bookingToAppt(id);
   if(act === 'mode'){ apptMode = el.dataset.m; return render(); }
   if(act === 'shiftDay'){
     const d = +el.dataset.d;
@@ -1098,6 +1179,7 @@ document.addEventListener('submit', function(e){
     localStorage.setItem(SESSION, '1');
     $('#login').hidden = true; $('#app').hidden = false;
     go(location.hash.slice(1) || 'overview');
+    fetchBookings();
     toast('أهلًا ' + ($('#lgUser').value || 'دكتور'));
     return;
   }
@@ -1228,6 +1310,7 @@ if(localStorage.getItem(SESSION)){
   $('#login').hidden = true;
   $('#app').hidden = false;
   go(VIEWS[location.hash.slice(1)] ? location.hash.slice(1) : 'overview');
+  fetchBookings();
 } else {
   $('#app').hidden = true;
   $('#login').hidden = false;
