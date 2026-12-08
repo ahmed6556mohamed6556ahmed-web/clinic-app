@@ -851,6 +851,32 @@ async function replyBooking(id){
   try{ await patchBooking(id, {staff_reply:text, staff_reply_at:new Date().toISOString()}, 'اتبعت الرد للعميل'); }catch(e){ toast('مش قادر أبعت الرد'); }
 }
 
+function deleteBookingAsk(id){
+  const b = BOOKINGS.find(x => String(x.id) === String(id));
+  if(!b) return;
+  openModal('مسح الحجز',
+    '<p style="font-size:13.5px;line-height:1.9">متأكد إنك عايز تمسح الحجز نهائي؟ مش هينفع ترجّعه.</p>' +
+    '<div class="note" style="margin-top:6px"><b>' + esc(b.code || '—') + ' — ' + esc(b.name || '') + '</b>' +
+    '<p>' + esc(bookingWhen(b)) + (b.phone ? ' · ' + esc(b.phone) : '') + '</p></div>',
+    '<button class="btn btn-danger" type="button" data-act="deleteBooking" data-id="' + esc(String(id)) + '">امسح نهائي</button>' +
+    '<button class="btn btn-ghost" type="button" data-close>رجوع</button>');
+}
+async function deleteBooking(id){
+  closeModal();
+  if(!(await ensureSession())){ showLogin('الجلسة انتهت. ادخل تاني.'); return; }
+  try{
+    const r = await fetch(BACKEND.url + '/rest/v1/' + BACKEND.table + '?id=eq.' + encodeURIComponent(id), {
+      method:'DELETE',
+      headers:{apikey: BACKEND.key, Authorization: 'Bearer ' + authToken(), Prefer:'return=minimal'}
+    });
+    if(r.status === 401 || r.status === 403){ authDrop(); showLogin('الجلسة انتهت. ادخل تاني.'); return; }
+    if(!r.ok) throw new Error('HTTP ' + r.status);
+    BOOKINGS = BOOKINGS.filter(x => String(x.id) !== String(id));
+    toast('اتمسح الحجز');
+    render();
+  }catch(e){ toast('مش قادر أمسح الحجز'); }
+}
+
 async function markBookingSeen(id){
   const b = BOOKINGS.find(x => String(x.id) === String(id));
   if(!(await ensureSession())){ showLogin('الجلسة انتهت. ادخل تاني.'); return; }
@@ -930,6 +956,7 @@ function bookingsPanel(){
         (off ? '' : '<button class="btn btn-danger btn-sm" data-act="cancelBooking" data-id="' + esc(String(b.id)) + '">رفض/إلغاء</button>') +
         (off ? '' : '<button class="btn btn-primary btn-sm" data-act="replyBooking" data-id="' + esc(String(b.id)) + '">ابعت الرد</button>') +
         (off ? '' : '<button class="btn btn-ghost btn-sm" data-act="bookToAppt" data-id="' + esc(String(b.id)) + '">اعمله موعد</button>') +
+        '<button class="btn btn-danger btn-sm" data-act="deleteBookingAsk" data-id="' + esc(String(b.id)) + '">مسح</button>' +
       '</div></div></div>';
   }).join('');
   return head + rows + '</div></div>';
@@ -1249,6 +1276,8 @@ document.addEventListener('click', function(e){
   if(act === 'confirmBooking')  return confirmBooking(id);
   if(act === 'cancelBooking')   return cancelBooking(id);
   if(act === 'replyBooking')    return replyBooking(id);
+  if(act === 'deleteBookingAsk') return deleteBookingAsk(id);
+  if(act === 'deleteBooking')    return deleteBooking(id);
   if(act === 'bookToAppt')      return bookingToAppt(id);
   if(act === 'mode'){ apptMode = el.dataset.m; return render(); }
   if(act === 'shiftDay'){
