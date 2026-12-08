@@ -254,6 +254,8 @@
   .msg .head .time{font-size:11px;color:var(--muted)}
   .msg p{display:inline-block;max-width:100%;font-size:13px;color:var(--ink-2);background:#F7FAFA;border-radius:10px;padding:9px 12px;margin:6px 0 9px}
   .msg.handled{opacity:.72}
+  .msg.is-cancelled{opacity:.62;background:#FFF9F9;border-color:rgba(155,44,44,.22)}
+  .msg.is-cancelled p{text-decoration:line-through;color:#8B6B6B}
 
   /* ---------- مودال ---------- */
   #modal{position:fixed;inset:0;z-index:90;display:grid;place-items:center;padding:20px}
@@ -651,7 +653,7 @@ function counts(){
   return {
     appts: S.appts.filter(a => a.date === t && a.status !== 'cancelled').length,
     patients: S.patients.length,
-    msgs: S.msgs.filter(m => !m.handled).length + BOOKINGS.filter(b => (b.status||'new') !== 'seen').length
+    msgs: S.msgs.filter(m => !m.handled).length + BOOKINGS.filter(b => (b.status||'new') !== 'seen' && b.status !== 'cancelled').length
   };
 }
 function paintShell(){
@@ -848,28 +850,34 @@ function bookingToAppt(id){
 }
 
 function bookingsPanel(){
-  const fresh = BOOKINGS.filter(b => (b.status||'new') !== 'seen');
+  const stOf = b => b.status || 'new';
+  const fresh = BOOKINGS.filter(b => stOf(b) !== 'seen' && stOf(b) !== 'cancelled');
+  const cancelCount = BOOKINGS.filter(b => stOf(b) === 'cancelled').length;
   const head = '<div class="card" style="margin-bottom:16px">' +
     '<div class="card-h"><h2>حجوزات جاية من الموقع</h2><div class="spacer"></div>' +
       '<span class="badge ' + (fresh.length ? 'b-pending' : 'b-done') + '"><i></i>' + fresh.length + ' محتاج متابعة</span>' +
+      (cancelCount ? '<span class="badge b-cancelled"><i></i>' + cancelCount + ' ملغي</span>' : '') +
       '<button class="btn btn-ghost btn-sm" data-act="refreshBookings">تحديث</button></div>' +
     '<div class="card-b">';
   if(bkError) return head + '<div class="empty"><b>' + esc(bkError) + '</b>جرّب زرار تحديث.</div></div></div>';
   if(!BOOKINGS.length) return head + '<div class="empty"><b>مفيش حجوزات لسه</b>أول ما حد يحجز من صفحة المريض هيظهر هنا.</div></div></div>';
   const rows = BOOKINGS.map(function(b){
-    const seen = (b.status||'new') === 'seen';
+    const stt = stOf(b), seen = stt === 'seen', off = stt === 'cancelled';
     const wa = b.phone ? '<a class="btn btn-wa btn-sm" target="_blank" rel="noopener" href="https://wa.me/' + esc(waNum(b.phone)) +
       '?text=' + encodeURIComponent('أهلًا ' + (b.name||'') + '، معاك عيادة ' + SETTINGS.clinicName + '. بخصوص حجزك:') + '">واتساب</a>' : '';
-    return '<div class="msg ' + (seen ? 'handled' : '') + '" style="margin-bottom:10px">' +
+    const badge = off ? '<span class="badge b-cancelled"><i></i>ملغي</span>'
+                : seen ? '<span class="badge b-done"><i></i>اتشاف</span>'
+                : '<span class="badge b-pending"><i></i>جديد</span>';
+    const codeChip = b.code ? '<span class="badge b-new" style="font-family:ui-monospace,Menlo,monospace;letter-spacing:.4px">' + esc(b.code) + '</span>' : '';
+    return '<div class="msg ' + (off ? 'is-cancelled' : (seen ? 'handled' : '')) + '" style="margin-bottom:10px">' +
       '<div class="avatar">' + esc(String(b.name||'؟').charAt(0)) + '</div>' +
-      '<div class="body"><div class="head"><b>' + esc(b.name||'') + '</b>' +
-        '<span class="time">' + esc(bookingWhen(b)) + '</span>' +
-        '<span class="badge ' + (seen ? 'b-done' : 'b-pending') + '"><i></i>' + (seen ? 'اتشاف' : 'جديد') + '</span></div>' +
+      '<div class="body"><div class="head"><b>' + esc(b.name||'') + '</b>' + codeChip +
+        '<span class="time">' + esc(bookingWhen(b)) + '</span>' + badge + '</div>' +
       '<p>' + esc(b.service||'') + (b.note ? ' — ' + esc(b.note) : '') + '</p>' +
       ((b.specialty||b.doctor) ? '<div class="muted" style="font-size:12px;margin-top:-2px">' + [b.specialty, b.doctor].filter(Boolean).map(esc).join(' · ') + '</div>' : '') +
       '<div class="tbl-actions">' + wa +
-        (seen ? '' : '<button class="btn btn-ghost btn-sm" data-act="seenBooking" data-id="' + esc(String(b.id)) + '">علّمه اتشاف</button>') +
-        '<button class="btn btn-ghost btn-sm" data-act="bookToAppt" data-id="' + esc(String(b.id)) + '">اعمله موعد</button>' +
+        (!seen && !off ? '<button class="btn btn-ghost btn-sm" data-act="seenBooking" data-id="' + esc(String(b.id)) + '">علّمه اتشاف</button>' : '') +
+        (off ? '' : '<button class="btn btn-ghost btn-sm" data-act="bookToAppt" data-id="' + esc(String(b.id)) + '">اعمله موعد</button>') +
       '</div></div></div>';
   }).join('');
   return head + rows + '</div></div>';
