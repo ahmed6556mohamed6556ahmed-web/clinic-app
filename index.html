@@ -134,6 +134,7 @@
   }
   .who b{display:block;font-size:13px;color:#fff;line-height:1.3}
   .who span{font-size:11px;color:#8FB3B1}
+  .login-err{color:#C4453B;font-weight:800;font-size:12.5px;margin:0 0 10px;text-align:center;line-height:1.6}
   .logout{
     width:100%;margin-top:8px;background:transparent;border:1px solid rgba(255,255,255,.16);
     color:#CFE3E1;padding:9px;border-radius:10px;font-size:13px;font-weight:600;
@@ -322,16 +323,17 @@
     <h1>تسجيل الدخول</h1>
     <p class="sub">ادخل على لوحة التحكم لمتابعة المواعيد والمرضى.</p>
     <div class="field">
-      <label for="lgUser">اسم المستخدم</label>
-      <input class="inp" id="lgUser" placeholder="مثلًا: د. مصطفى" value="د. مصطفى">
+      <label for="lgUser">الإيميل</label>
+      <input class="inp" id="lgUser" type="email" dir="ltr" autocomplete="username" placeholder="name@example.com">
     </div>
     <div class="field">
       <label for="lgPass">كلمة المرور</label>
-      <input class="inp" id="lgPass" type="password" placeholder="••••••••" value="demo1234">
+      <input class="inp" id="lgPass" type="password" dir="ltr" autocomplete="current-password" placeholder="••••••••">
     </div>
-    <button class="btn btn-primary btn-block" type="submit">دخول</button>
+    <p class="login-err" id="lgNote" hidden></p>
+    <button class="btn btn-primary btn-block" type="submit" id="lgBtn">دخول</button>
     <div class="login-note">
-      <b>نسخة تجريبية:</b> أي اسم وأي كلمة مرور بتدخل. البيانات كلها وهمية وبتتحفظ في المتصفح بس.
+      <b>الدخول بحساب العيادة:</b> الحجوزات اللي جاية من الموقع بتظهر بعد الدخول بحساب موظف العيادة. باقي بيانات اللوحة تجريبية وبتتحفظ في المتصفح.
     </div>
     <p class="login-foot">عيادة النور — الزقازيق · لوحة تحكم تجريبية</p>
   </form>
@@ -426,6 +428,52 @@ const BACKEND = { url:'https://nrkczqkutlsycruvgemb.supabase.co', key:'sb_publis
 
 const KEY     = 'nour_clinic_demo_v1';
 const SESSION = 'nour_clinic_session';
+const AUTH_KEY = 'nour_clinic_auth_v1';   /* جلسة سوبابيز (توكن الدخول) */
+
+function authGet(){ try { return JSON.parse(localStorage.getItem(AUTH_KEY) || 'null'); } catch(e){ return null; } }
+function authSet(s){ localStorage.setItem(AUTH_KEY, JSON.stringify(s)); }
+function authDrop(){ localStorage.removeItem(AUTH_KEY); localStorage.removeItem(SESSION); }
+function authToken(){ const s = authGet(); return s && s.access_token ? s.access_token : ''; }
+
+async function signIn(email, password){
+  const r = await fetch(BACKEND.url + '/auth/v1/token?grant_type=password', {
+    method:'POST',
+    headers:{'Content-Type':'application/json', apikey: BACKEND.key},
+    body: JSON.stringify({email: email, password: password})
+  });
+  const d = await r.json().catch(function(){ return {}; });
+  if(!r.ok) throw new Error(d.error_description || d.msg || d.message || ('HTTP ' + r.status));
+  authSet({access_token: d.access_token, refresh_token: d.refresh_token,
+           expires_at: Date.now() + ((d.expires_in || 3600) * 1000),
+           email: (d.user && d.user.email) || email});
+}
+
+async function ensureSession(){
+  const s = authGet();
+  if(!s || !s.access_token) return false;
+  if(s.expires_at && s.expires_at - 60000 > Date.now()) return true;
+  if(!s.refresh_token){ authDrop(); return false; }
+  try{
+    const r = await fetch(BACKEND.url + '/auth/v1/token?grant_type=refresh_token', {
+      method:'POST',
+      headers:{'Content-Type':'application/json', apikey: BACKEND.key},
+      body: JSON.stringify({refresh_token: s.refresh_token})
+    });
+    if(!r.ok) throw new Error('refresh');
+    const d = await r.json();
+    authSet({access_token: d.access_token, refresh_token: d.refresh_token || s.refresh_token,
+             expires_at: Date.now() + ((d.expires_in || 3600) * 1000), email: s.email});
+    return true;
+  }catch(e){ authDrop(); return false; }
+}
+
+function showLogin(msg){
+  const l = document.getElementById('login'), a = document.getElementById('app'), n = document.getElementById('lgNote');
+  if(n){ if(msg){ n.textContent = msg; n.hidden = false; } else { n.hidden = true; } }
+  if(a) a.hidden = true;
+  if(l) l.hidden = false;
+  const p = document.getElementById('lgPass'); if(p) p.value = '';
+}
 const AR_DAYS   = ['الأحد','الاثنين','الثلاثاء','الأربعاء','الخميس','الجمعة','السبت'];
 const AR_MONTHS = ['يناير','فبراير','مارس','أبريل','مايو','يونيو','يوليو','أغسطس','سبتمبر','أكتوبر','نوفمبر','ديسمبر'];
 const STATUS = {
@@ -754,10 +802,12 @@ let bkError  = '';
 
 async function fetchBookings(){
   if(!BACKEND.url || !BACKEND.key){ bkError = 'الربط بسوبابيز مش متظبط'; return render(); }
+  if(!(await ensureSession())){ showLogin('الجلسة انتهت. ادخل تاني.'); return; }
   bkError = '';
   try{
     const r = await fetch(BACKEND.url + '/rest/v1/' + BACKEND.table + '?select=*&order=created_at.desc&limit=60',
-      {headers:{apikey: BACKEND.key}});
+      {headers:{apikey: BACKEND.key, Authorization: 'Bearer ' + authToken()}});
+    if(r.status === 401 || r.status === 403){ authDrop(); showLogin('الجلسة انتهت. ادخل تاني.'); return; }
     if(!r.ok) throw new Error('HTTP ' + r.status);
     const d = await r.json();
     BOOKINGS = Array.isArray(d) ? d : [];
@@ -767,12 +817,14 @@ async function fetchBookings(){
 
 async function markBookingSeen(id){
   const b = BOOKINGS.find(x => String(x.id) === String(id));
+  if(!(await ensureSession())){ showLogin('الجلسة انتهت. ادخل تاني.'); return; }
   try{
     const r = await fetch(BACKEND.url + '/rest/v1/' + BACKEND.table + '?id=eq.' + encodeURIComponent(id), {
       method:'PATCH',
-      headers:{'Content-Type':'application/json', apikey: BACKEND.key, Prefer:'return=minimal'},
+      headers:{'Content-Type':'application/json', apikey: BACKEND.key, Authorization: 'Bearer ' + authToken(), Prefer:'return=minimal'},
       body: JSON.stringify({status:'seen'})
     });
+    if(r.status === 401 || r.status === 403){ authDrop(); showLogin('الجلسة انتهت. ادخل تاني.'); return; }
     if(!r.ok) throw new Error('HTTP ' + r.status);
     if(b) b.status = 'seen';
     toast('اتعلّم إنه اتشاف');
@@ -1121,8 +1173,8 @@ document.addEventListener('click', function(e){
   if(nav){ e.preventDefault(); go(nav.dataset.view); return; }
   if(e.target.closest('#burger')){ document.body.classList.toggle('nav-open'); return; }
   if(e.target.closest('#logoutBtn')){
-    localStorage.removeItem(SESSION);
-    $('#app').hidden = true; $('#login').hidden = false;
+    authDrop();
+    showLogin();
     return;
   }
   if(e.target.closest('#backupBtn')){ return backupModal(); }
@@ -1181,11 +1233,22 @@ document.addEventListener('submit', function(e){
   e.preventDefault();
 
   if(f.id === 'loginForm'){
-    localStorage.setItem(SESSION, '1');
-    $('#login').hidden = true; $('#app').hidden = false;
-    go(location.hash.slice(1) || 'overview');
-    fetchBookings();
-    toast('أهلًا ' + ($('#lgUser').value || 'دكتور'));
+    const email = ($('#lgUser').value || '').trim();
+    const pass  = $('#lgPass').value || '';
+    const btn   = $('#lgBtn');
+    const note  = $('#lgNote');
+    const lgFail = function(msg){ if(note){ note.textContent = msg; note.hidden = false; } if(btn) btn.disabled = false; };
+    if(note) note.hidden = true;
+    if(!email || !pass) return lgFail('اكتب الإيميل والباسورد.');
+    if(btn) btn.disabled = true;
+    signIn(email, pass).then(function(){
+      if(btn) btn.disabled = false;
+      localStorage.setItem(SESSION, '1');
+      $('#login').hidden = true; $('#app').hidden = false;
+      go(location.hash.slice(1) || 'overview');
+      fetchBookings();
+      toast('أهلًا ' + email);
+    }).catch(function(err){ lgFail('الدخول فشل: ' + err.message); });
     return;
   }
 
@@ -1312,15 +1375,17 @@ const stored = load();
 S = stored || seed();
 if(!stored) save();
 
-if(localStorage.getItem(SESSION)){
-  $('#login').hidden = true;
-  $('#app').hidden = false;
-  go(VIEWS[location.hash.slice(1)] ? location.hash.slice(1) : 'overview');
-  fetchBookings();
-} else {
-  $('#app').hidden = true;
-  $('#login').hidden = false;
-}
+(async function boot(){
+  if(await ensureSession()){
+    localStorage.setItem(SESSION, '1');
+    $('#login').hidden = true;
+    $('#app').hidden = false;
+    go(VIEWS[location.hash.slice(1)] ? location.hash.slice(1) : 'overview');
+    fetchBookings();
+  } else {
+    showLogin();
+  }
+})();
 })();
 </script>
 </body>
