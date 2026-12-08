@@ -256,6 +256,11 @@
   .msg.handled{opacity:.72}
   .msg.is-cancelled{opacity:.62;background:#FFF9F9;border-color:rgba(155,44,44,.22)}
   .msg.is-cancelled p{text-decoration:line-through;color:#8B6B6B}
+  .bk-reply{width:100%;margin-top:8px;font-family:inherit;font-size:13px;padding:9px 11px;border:1.5px solid var(--line);border-radius:10px;background:#fff;color:var(--ink);resize:vertical;min-height:54px;line-height:1.6}
+  .bk-reply:focus{outline:0;border-color:var(--brand);background:#fff}
+  .bk-said{margin-top:8px;background:#F1F8F7;border:1px solid rgba(14,124,134,.18);border-radius:10px;padding:9px 11px;font-size:12.5px;color:var(--ink-2);white-space:pre-wrap}
+  .bk-said b{font-size:11px;color:var(--brand-dark);display:block;margin-bottom:3px}
+  .bk-said span{display:block;font-size:10.5px;color:var(--muted);margin-top:5px}
 
   /* ---------- مودال ---------- */
   #modal{position:fixed;inset:0;z-index:90;display:grid;place-items:center;padding:20px}
@@ -817,6 +822,35 @@ async function fetchBookings(){
   render();
 }
 
+async function patchBooking(id, body, okMsg){
+  if(!(await ensureSession())){ showLogin('الجلسة انتهت. ادخل تاني.'); return false; }
+  const r = await fetch(BACKEND.url + '/rest/v1/' + BACKEND.table + '?id=eq.' + encodeURIComponent(id), {
+    method:'PATCH',
+    headers:{'Content-Type':'application/json', apikey: BACKEND.key, Authorization: 'Bearer ' + authToken(), Prefer:'return=minimal'},
+    body: JSON.stringify(body)
+  });
+  if(r.status === 401 || r.status === 403){ authDrop(); showLogin('الجلسة انتهت. ادخل تاني.'); return false; }
+  if(!r.ok) throw new Error('HTTP ' + r.status);
+  const b = BOOKINGS.find(x => String(x.id) === String(id));
+  if(b) Object.assign(b, body);
+  toast(okMsg);
+  render();
+  return true;
+}
+async function confirmBooking(id){
+  try{ await patchBooking(id, {status:'confirmed'}, 'اتأكد الحجز'); }catch(e){ toast('مش قادر أحدّث الحالة'); }
+}
+async function cancelBooking(id){
+  if(!confirm('تلغي الحجز ده؟ العميل هيشوفه ملغي في صفحة المتابعة.')) return;
+  try{ await patchBooking(id, {status:'cancelled'}, 'اتلغى الحجز'); }catch(e){ toast('مش قادر أحدّث الحالة'); }
+}
+async function replyBooking(id){
+  const el = document.getElementById('bkReply-' + id);
+  const text = ((el && el.value) || '').trim();
+  if(!text){ toast('اكتب الرد الأول'); if(el) el.focus(); return; }
+  try{ await patchBooking(id, {staff_reply:text, staff_reply_at:new Date().toISOString()}, 'اتبعت الرد للعميل'); }catch(e){ toast('مش قادر أبعت الرد'); }
+}
+
 async function markBookingSeen(id){
   const b = BOOKINGS.find(x => String(x.id) === String(id));
   if(!(await ensureSession())){ showLogin('الجلسة انتهت. ادخل تاني.'); return; }
@@ -832,6 +866,14 @@ async function markBookingSeen(id){
     toast('اتعلّم إنه اتشاف');
     render();
   }catch(e){ toast('مش قادر أحدّث الحالة'); }
+}
+
+function replyWhen(iso){
+  const d = new Date(iso);
+  if(isNaN(d)) return '';
+  const ap = d.getHours() < 12 ? 'ص' : 'م';
+  const h = d.getHours() % 12 === 0 ? 12 : d.getHours() % 12;
+  return d.getDate() + '/' + (d.getMonth()+1) + '/' + d.getFullYear() + ' · ' + h + ':' + pad2(d.getMinutes()) + ' ' + ap;
 }
 
 function bookingWhen(b){
@@ -851,7 +893,7 @@ function bookingToAppt(id){
 
 function bookingsPanel(){
   const stOf = b => b.status || 'new';
-  const fresh = BOOKINGS.filter(b => stOf(b) !== 'seen' && stOf(b) !== 'cancelled');
+  const fresh = BOOKINGS.filter(b => stOf(b) !== 'seen' && stOf(b) !== 'cancelled' && stOf(b) !== 'confirmed');
   const cancelCount = BOOKINGS.filter(b => stOf(b) === 'cancelled').length;
   const head = '<div class="card" style="margin-bottom:16px">' +
     '<div class="card-h"><h2>حجوزات جاية من الموقع</h2><div class="spacer"></div>' +
@@ -865,9 +907,15 @@ function bookingsPanel(){
     const stt = stOf(b), seen = stt === 'seen', off = stt === 'cancelled';
     const wa = b.phone ? '<a class="btn btn-wa btn-sm" target="_blank" rel="noopener" href="https://wa.me/' + esc(waNum(b.phone)) +
       '?text=' + encodeURIComponent('أهلًا ' + (b.name||'') + '، معاك عيادة ' + SETTINGS.clinicName + '. بخصوص حجزك:') + '">واتساب</a>' : '';
+    const conf = stt === 'confirmed';
     const badge = off ? '<span class="badge b-cancelled"><i></i>ملغي</span>'
+                : conf ? '<span class="badge b-confirmed"><i></i>مؤكد</span>'
                 : seen ? '<span class="badge b-done"><i></i>اتشاف</span>'
                 : '<span class="badge b-pending"><i></i>جديد</span>';
+    const said = b.staff_reply ? '<div class="bk-said"><b>رد العيادة</b>' + esc(b.staff_reply) +
+      (b.staff_reply_at ? '<span>' + esc(replyWhen(b.staff_reply_at)) + '</span>' : '') + '</div>' : '';
+    const replyBox = off ? '' :
+      '<textarea class="bk-reply" id="bkReply-' + esc(String(b.id)) + '" placeholder="اكتب رد للعيادة... هيظهر للعميل في صفحة المتابعة">' + esc(b.staff_reply || '') + '</textarea>';
     const codeChip = b.code ? '<span class="badge b-new" style="font-family:ui-monospace,Menlo,monospace;letter-spacing:.4px">' + esc(b.code) + '</span>' : '';
     return '<div class="msg ' + (off ? 'is-cancelled' : (seen ? 'handled' : '')) + '" style="margin-bottom:10px">' +
       '<div class="avatar">' + esc(String(b.name||'؟').charAt(0)) + '</div>' +
@@ -875,8 +923,12 @@ function bookingsPanel(){
         '<span class="time">' + esc(bookingWhen(b)) + '</span>' + badge + '</div>' +
       '<p>' + esc(b.service||'') + (b.note ? ' — ' + esc(b.note) : '') + '</p>' +
       ((b.specialty||b.doctor) ? '<div class="muted" style="font-size:12px;margin-top:-2px">' + [b.specialty, b.doctor].filter(Boolean).map(esc).join(' · ') + '</div>' : '') +
+      said + replyBox +
       '<div class="tbl-actions">' + wa +
-        (!seen && !off ? '<button class="btn btn-ghost btn-sm" data-act="seenBooking" data-id="' + esc(String(b.id)) + '">علّمه اتشاف</button>' : '') +
+        (!seen && !off && !conf ? '<button class="btn btn-ghost btn-sm" data-act="seenBooking" data-id="' + esc(String(b.id)) + '">علّمه اتشاف</button>' : '') +
+        (!conf && !off ? '<button class="btn btn-ghost btn-sm" data-act="confirmBooking" data-id="' + esc(String(b.id)) + '">تأكيد الحجز</button>' : '') +
+        (off ? '' : '<button class="btn btn-danger btn-sm" data-act="cancelBooking" data-id="' + esc(String(b.id)) + '">رفض/إلغاء</button>') +
+        (off ? '' : '<button class="btn btn-primary btn-sm" data-act="replyBooking" data-id="' + esc(String(b.id)) + '">ابعت الرد</button>') +
         (off ? '' : '<button class="btn btn-ghost btn-sm" data-act="bookToAppt" data-id="' + esc(String(b.id)) + '">اعمله موعد</button>') +
       '</div></div></div>';
   }).join('');
@@ -1194,6 +1246,9 @@ document.addEventListener('click', function(e){
   if(act === 'go') return go(el.dataset.v);
   if(act === 'refreshBookings') return fetchBookings();
   if(act === 'seenBooking')     return markBookingSeen(id);
+  if(act === 'confirmBooking')  return confirmBooking(id);
+  if(act === 'cancelBooking')   return cancelBooking(id);
+  if(act === 'replyBooking')    return replyBooking(id);
   if(act === 'bookToAppt')      return bookingToAppt(id);
   if(act === 'mode'){ apptMode = el.dataset.m; return render(); }
   if(act === 'shiftDay'){
